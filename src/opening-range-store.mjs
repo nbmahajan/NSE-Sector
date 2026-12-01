@@ -36,12 +36,14 @@ function emptyState() {
 }
 
 export function createOpeningRangeStore(projectRoot) {
-  const configuredPath = String(process.env.OPENING_RANGE_FILE || "").trim();
-  const filePath = configuredPath
-    ? (path.isAbsolute(configuredPath) ? configuredPath : path.resolve(projectRoot, configuredPath))
-    : path.join(projectRoot, "data", "opening-range-latest.json");
   const isRender = String(process.env.RENDER || "").toLowerCase() === "true";
-  const storageMode = isRender ? (configuredPath ? "render_path_configured" : "render_ephemeral") : "local_file";
+  const configuredPath = isRender ? "" : String(process.env.OPENING_RANGE_FILE || "").trim();
+  const filePath = isRender
+    ? null
+    : configuredPath
+      ? (path.isAbsolute(configuredPath) ? configuredPath : path.resolve(projectRoot, configuredPath))
+      : path.join(projectRoot, "data", "opening-range-latest.json");
+  const storageMode = isRender ? "render_memory" : "local_file";
 
   let state = emptyState();
   let storageError = null;
@@ -49,8 +51,10 @@ export function createOpeningRangeStore(projectRoot) {
   let scheduledDate = null;
   let saveTimer = null;
   let writeQueue = Promise.resolve();
+  let sessionGeneration = 0;
 
   const ready = (async function () {
+    if (isRender) return;
     try {
       const parsed = JSON.parse((await readFile(filePath, "utf8")).replace(/^\uFEFF/, ""));
       if (parsed && parsed.schemaVersion === SCHEMA_VERSION && /^\d{4}-\d{2}-\d{2}$/.test(String(parsed.date || ""))
@@ -81,6 +85,7 @@ export function createOpeningRangeStore(projectRoot) {
   })();
 
   function enqueueSave() {
+    if (isRender) return Promise.resolve();
     const document = JSON.stringify(state, null, 2);
     const task = writeQueue.then(async function () {
       await mkdir(path.dirname(filePath), { recursive: true });
@@ -96,6 +101,7 @@ export function createOpeningRangeStore(projectRoot) {
   }
 
   function scheduleSave() {
+    if (isRender) return;
     if (saveTimer) clearTimeout(saveTimer);
     saveTimer = setTimeout(function () {
       saveTimer = null;
@@ -105,7 +111,9 @@ export function createOpeningRangeStore(projectRoot) {
   }
 
   async function beginHistory(date, symbols) {
+    const generation = sessionGeneration;
     await ready;
+    if (isRender && generation !== sessionGeneration) return { complete: true, pendingSymbols: [] };
     const expectedSymbols = normalizeSymbols(symbols);
     if (state.date !== date || state.source !== "angelone_historical_candles") {
       state = {
@@ -144,7 +152,9 @@ export function createOpeningRangeStore(projectRoot) {
   }
 
   async function recordHistoryResult(symbolValue, result) {
+    const generation = sessionGeneration;
     await ready;
+    if (isRender && generation !== sessionGeneration) return;
     const symbol = String(symbolValue || "").trim().toUpperCase();
     if (!symbol || !state.expectedSymbols.includes(symbol)) return;
     const captured = Boolean(result && result.captured
@@ -168,7 +178,9 @@ export function createOpeningRangeStore(projectRoot) {
   }
 
   async function recordHistoryError(symbolValue, message) {
+    const generation = sessionGeneration;
     await ready;
+    if (isRender && generation !== sessionGeneration) return;
     const symbol = String(symbolValue || "").trim().toUpperCase();
     if (!symbol || !state.expectedSymbols.includes(symbol)) return;
     state.errors[symbol] = String(message || "Historical request failed.").slice(0, 180);
@@ -177,7 +189,9 @@ export function createOpeningRangeStore(projectRoot) {
   }
 
   async function finishHistory(date) {
+    const generation = sessionGeneration;
     await ready;
+    if (isRender && generation !== sessionGeneration) return;
     if (state.date !== date) return;
     const pending = state.expectedSymbols.filter(function (symbol) { return !state.completedSymbols.includes(symbol); });
     state.status = pending.length ? "partial" : "complete";
@@ -187,13 +201,28 @@ export function createOpeningRangeStore(projectRoot) {
   }
 
   async function setScheduledDate(date) {
+    const generation = sessionGeneration;
     await ready;
+    if (isRender && generation !== sessionGeneration) return;
     scheduledDate = date || null;
   }
 
   async function setHistoryError(message) {
+    const generation = sessionGeneration;
     await ready;
+    if (isRender && generation !== sessionGeneration) return;
     historyError = String(message || "").slice(0, 220) || null;
+  }
+
+  function clearForSession() {
+    if (!isRender) return;
+    sessionGeneration += 1;
+    if (saveTimer) clearTimeout(saveTimer);
+    saveTimer = null;
+    state = emptyState();
+    storageError = null;
+    historyError = null;
+    scheduledDate = null;
   }
 
   async function snapshot(symbols) {
@@ -230,17 +259,16 @@ export function createOpeningRangeStore(projectRoot) {
       storage: {
         mode: storageMode,
         error: storageError,
-        message: storageMode === "render_ephemeral"
-          ? "Render storage is temporary. Set OPENING_RANGE_FILE to a path on an attached persistent disk to keep values through restarts and deploys."
-          : storageMode === "render_path_configured"
-            ? "A Render file path is configured. It must be under the service's attached persistent disk mount."
-            : "Saved in this local project folder."
+        message: storageMode === "render_memory"
+          ? "Opening-range readings stay in Render service memory for this Angel One session. Sign-out clears them; a restart or spin-down clears them too."
+          : "Saved in this local project folder."
       }
     };
   }
 
   async function flush() {
     await ready;
+    if (isRender) return;
     if (saveTimer) {
       clearTimeout(saveTimer);
       saveTimer = null;
@@ -258,6 +286,7 @@ export function createOpeningRangeStore(projectRoot) {
     setScheduledDate: setScheduledDate,
     setHistoryError: setHistoryError,
     snapshot: snapshot,
-    flush: flush
+    flush: flush,
+    clearForSession: clearForSession
   };
 }

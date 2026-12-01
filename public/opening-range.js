@@ -109,7 +109,7 @@ function renderOpeningRange() {
   storage.textContent = snapshot && snapshot.storage
     ? [snapshot.storage.message, snapshot.storage.error].filter(Boolean).join(" ")
     : "Saved-data status is unavailable.";
-  storage.classList.toggle("warning", Boolean(snapshot && snapshot.storage && (snapshot.storage.mode === "render_ephemeral" || snapshot.storage.error)));
+  storage.classList.toggle("warning", Boolean(snapshot && snapshot.storage && snapshot.storage.error));
   openingRangeById("opening-range-status").textContent = openingRangeStatusText(snapshot);
 
   const term = openingRangeById("opening-range-search").value.trim().toLowerCase();

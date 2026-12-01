@@ -399,8 +399,10 @@ export function createDataService(projectRoot, angelSession) {
         const config = await getConfiguration();
         const now = Date.now();
         const target = await getOpeningRangeTarget(now);
+        if (historyGeneration !== angelGeneration || !angelSession.status().authenticated) return null;
         if (target.runAt > Date.now()) {
           await openingRangeStore.setScheduledDate(target.date);
+          if (historyGeneration !== angelGeneration || !angelSession.status().authenticated) return null;
           if (openingRangeHistoryTimer && openingRangeHistoryTimerDate === target.date) {
             return await publishOpeningRangeSnapshot();
           }
@@ -427,6 +429,7 @@ export function createDataService(projectRoot, angelSession) {
         }
         const expectedSymbols = resolved.symbols;
         const preparation = await openingRangeStore.beginHistory(target.date, expectedSymbols);
+        if (historyGeneration !== angelGeneration || !angelSession.status().authenticated) return null;
         lastTrackedSymbols = expectedSymbols.slice();
         const instrumentSymbols = new Set(resolved.instruments.map(function (item) { return item.symbol; }));
         const missingBySymbol = new Map(resolved.missing.map(function (entry) {
@@ -459,6 +462,7 @@ export function createDataService(projectRoot, angelSession) {
           || (historyResult.failed ? "Some symbols could not be read. Use Refresh to retry the remaining symbols." : null));
         return await publishOpeningRangeSnapshot();
       } catch (error) {
+        if (historyGeneration !== angelGeneration || !angelSession.status().authenticated) return null;
         const message = error && error.message ? error.message : "Angel One historical candle request failed.";
         await openingRangeStore.setHistoryError(message);
         await publishOpeningRangeSnapshot();
@@ -794,6 +798,7 @@ export function createDataService(projectRoot, angelSession) {
     },
     resetAngel() {
       angelGeneration += 1;
+      openingRangeStore.clearForSession();
       openingRangeAutoAttemptDate = null;
       lastAngelAttemptAt = 0;
       if (openingRangeHistoryTimer) clearTimeout(openingRangeHistoryTimer);

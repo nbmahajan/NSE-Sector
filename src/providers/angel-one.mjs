@@ -418,6 +418,10 @@ export async function loadAngelOneOpeningRangeHistory(instruments, date, symbols
       const result = summarizeOpeningCandles(symbol, date, candles);
       if (onResult) await onResult(symbol, result);
     } catch (error) {
+      if (shouldContinue && !shouldContinue()) {
+        stoppedReason = "Angel One session changed; the history load was paused.";
+        break;
+      }
       failed += 1;
       const message = error && error.message ? error.message : "Angel One historical request failed.";
       if (onError) await onError(symbol, message);

@@ -76,7 +76,7 @@ The separate **Opening range** page fetches Angel One one-minute NSE cash candle
 
 Angel One's historical API accepts one instrument token per request. This project spaces requests one second apart; with about 236 symbols, the table fills progressively over roughly four minutes. The normal dashboard continues to refresh while history loads. Breakout matches appear as each symbol's candles finish loading; pending symbols and symbols without candles are excluded. If some requests fail, choose **Refresh** on the Opening range page to retry the remaining symbols.
 
-The latest captured date is saved locally in `data/opening-range-latest.json` and replaces the prior date when a new date's history load starts. The file is excluded from Git. On Render, the current Free service uses temporary storage, so values can disappear after a restart or deploy. Durable Render storage requires a paid web service with a persistent disk mounted at `/var/data` and `OPENING_RANGE_FILE=/var/data/opening-range-latest.json`; this project does not upgrade or create paid resources automatically.
+The latest captured date is saved locally in `data/opening-range-latest.json` and replaces the prior date when a new date's history load starts. The file is excluded from Git. On Render, opening-range readings stay only in the service's memory: the server fetches them after Angel One sign-in, shares them with the Opening range page and dashboard filter, and clears them on Angel One sign-out. A Render restart, deploy, or free-service spin-down also clears them; signing in again starts a fresh fetch. This behavior uses no persistent disk or paid storage.
 
 ## Official references
 
