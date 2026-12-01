@@ -746,8 +746,8 @@ function openingRangeFilterStatus(snapshot, filter) {
   if (range && range.date === range.today && range.status === "partial") {
     return "Today's history is incomplete. Showing symbols already loaded. " + (range.historyError || "Open the Opening range page and choose Refresh to retry.");
   }
-  if (range && range.loading) return "Preparing today's Angel One opening range; symbols will match as soon as their history is captured.";
   if (range && range.scheduledDate === range.today) return "Today's 09:15–09:20 Angel One history will load after 09:22 IST.";
+  if (range && range.loading) return "Preparing today's Angel One opening range; symbols will match as soon as their history is captured.";
   if (range && range.historyError) return "Angel One history is unavailable: " + range.historyError;
   return "Today's range is not ready. Sign in to Angel One; the historical range loads after 09:22 IST.";
 }

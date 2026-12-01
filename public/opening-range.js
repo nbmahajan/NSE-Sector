@@ -53,7 +53,7 @@ function openingRangeDate(value) {
 }
 
 function openingRangeStateText(snapshot) {
-  if (snapshot && snapshot.loading && snapshot.date !== snapshot.today) return "Preparing today's range";
+  if (snapshot && snapshot.loading && snapshot.date && snapshot.date !== snapshot.today) return "Loading latest completed day";
   if (!snapshot || !snapshot.date) return snapshot && snapshot.scheduledDate ? "Waiting for 09:22" : "No saved range";
   if (snapshot.status === "collecting") return "Loading " + (snapshot.completedCount || 0) + " / " + (snapshot.expectedCount || 0);
   if (snapshot.status === "partial") return "Partial · " + (snapshot.completedCount || 0) + " / " + (snapshot.expectedCount || 0);
@@ -63,8 +63,8 @@ function openingRangeStateText(snapshot) {
 }
 
 function openingRangeStatusText(snapshot) {
-  if (snapshot && snapshot.loading && snapshot.date !== snapshot.today) {
-    return "Starting today's 09:15–09:20 IST history load. Main-page filters will use each symbol as soon as its range is captured.";
+  if (snapshot && snapshot.loading && snapshot.date && snapshot.date !== snapshot.today) {
+    return "Loading the latest completed trading day from Angel One history. This range clears at 09:00 IST on the next trading day; that day's candles load after 09:22 IST.";
   }
   if (!snapshot || !snapshot.date) {
     if (snapshot && snapshot.scheduledDate) return "Angel One will provide today's 09:15–09:20 IST one-minute candles after 09:22 IST.";

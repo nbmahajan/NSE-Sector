@@ -48,6 +48,10 @@ function openingRangeReadyAt(date) {
   return Date.parse(date + "T09:22:00+05:30");
 }
 
+function openingRangeClearAt(date) {
+  return Date.parse(date + "T09:00:00+05:30");
+}
+
 function getMarketWindow(timestamp, closeMinute, holidays) {
   const parts = istDateParts(timestamp);
   const todayStartUtc = Date.UTC(parts.year, parts.month, parts.day);
@@ -109,8 +113,12 @@ export function createDataService(projectRoot, angelSession) {
   const openingRangeStore = createOpeningRangeStore(projectRoot);
   let openingRangeHistoryPromise = null;
   let openingRangeHistoryGeneration = null;
+  let openingRangeHistoryEpoch = 0;
+  let openingRangeHistoryActiveEpoch = null;
   let openingRangeHistoryTimer = null;
   let openingRangeHistoryTimerDate = null;
+  let openingRangeHistoryTimerAt = null;
+  let openingRangeHistoryTimerClears = false;
   let openingRangeAutoAttemptDate = null;
   let lastTrackedSymbols = [];
   const updateListeners = new Set();
@@ -343,19 +351,79 @@ export function createDataService(projectRoot, angelSession) {
     throw new Error("Could not find the latest NSE trading date for opening-range history.");
   }
 
+  async function nextCashTradingDate(date, now) {
+    for (let offset = 1; offset <= 370; offset += 1) {
+      const candidate = shiftDate(date, offset);
+      if (await isCashTradingDate(candidate, now)) return candidate;
+    }
+    throw new Error("Could not find the next NSE trading date for opening-range history.");
+  }
+
   async function getOpeningRangeTarget(now) {
     const today = indiaDateString(now);
-    if (await isCashTradingDate(today, now)) {
-      const readyAt = openingRangeReadyAt(today);
-      return { date: today, runAt: now < readyAt ? readyAt : now };
+    const isTradingDay = await isCashTradingDate(today, now);
+    const readyAt = openingRangeReadyAt(today);
+    if (isTradingDay && now >= readyAt) {
+      return { date: today, runAt: now, clearPrevious: true };
     }
-    return { date: await previousCashTradingDate(today, now), runAt: now };
+    if (isTradingDay && istDateParts(now).minute >= MARKET_OPEN_MINUTE) {
+      return { date: today, runAt: readyAt, clearPrevious: true };
+    }
+    const previousDate = await previousCashTradingDate(today, now);
+    const nextDate = isTradingDay ? today : await nextCashTradingDate(today, now);
+    return {
+      date: previousDate,
+      runAt: now,
+      nextDate: nextDate,
+      nextRunAt: openingRangeClearAt(nextDate),
+      clearBeforeNextRun: true
+    };
+  }
+
+  function scheduleOpeningRangeHistory(date, runAt, generation, clearBeforeRun) {
+    if (openingRangeHistoryTimer && openingRangeHistoryTimerDate === date
+        && openingRangeHistoryTimerAt === runAt
+        && openingRangeHistoryTimerClears === Boolean(clearBeforeRun)) return;
+    if (openingRangeHistoryTimer) clearTimeout(openingRangeHistoryTimer);
+    openingRangeHistoryTimerDate = date;
+    openingRangeHistoryTimerAt = runAt;
+    openingRangeHistoryTimerClears = Boolean(clearBeforeRun);
+    openingRangeHistoryTimer = setTimeout(function () {
+      openingRangeHistoryTimer = null;
+      openingRangeHistoryTimerDate = null;
+      openingRangeHistoryTimerAt = null;
+      openingRangeHistoryTimerClears = false;
+      (async function () {
+        if (generation !== angelGeneration || !angelSession || !angelSession.status().authenticated) return;
+        if (clearBeforeRun) {
+          openingRangeHistoryEpoch += 1;
+          await openingRangeStore.clearHistory(date);
+          if (generation !== angelGeneration || !angelSession || !angelSession.status().authenticated) return;
+          await publishOpeningRangeSnapshot();
+        }
+        const resume = function () {
+          if (generation !== angelGeneration || !angelSession || !angelSession.status().authenticated) return;
+          refreshOpeningRangeHistory().catch(function (error) {
+            console.warn("[Angel One] Opening-range history could not be loaded: " + (error.message || "request failed"));
+          });
+        };
+        const active = openingRangeHistoryPromise;
+        if (active && openingRangeHistoryGeneration === generation) {
+          active.catch(function () {}).then(resume);
+        } else {
+          resume();
+        }
+      })().catch(function (error) {
+        console.warn("[Angel One] Opening-range schedule could not be applied: " + (error.message || "request failed"));
+      });
+    }, Math.max(0, runAt - Date.now()) + 1000);
+    if (typeof openingRangeHistoryTimer.unref === "function") openingRangeHistoryTimer.unref();
   }
 
   async function publishOpeningRangeSnapshot() {
     const openingRange = {
       ...(await openingRangeStore.snapshot(lastTrackedSymbols)),
-      loading: Boolean(openingRangeHistoryPromise)
+      loading: Boolean(openingRangeHistoryPromise && openingRangeHistoryActiveEpoch === openingRangeHistoryEpoch)
     };
     if (currentSnapshot) {
       currentSnapshot.openingRange = openingRange;
@@ -364,7 +432,27 @@ export function createDataService(projectRoot, angelSession) {
     return openingRange;
   }
 
+  async function clearPriorTradingDayRangeAfterOpen(now) {
+    const today = indiaDateString(now);
+    if (istDateParts(now).minute < MARKET_OPEN_MINUTE || !(await isCashTradingDate(today, now))) return;
+    const readyAt = openingRangeReadyAt(today);
+    const saved = await openingRangeStore.snapshot(lastTrackedSymbols);
+    if (saved.date && saved.date !== today) {
+      openingRangeHistoryEpoch += 1;
+      await openingRangeStore.clearHistory(now < readyAt ? today : null);
+    } else if (now < readyAt) {
+      await openingRangeStore.setScheduledDate(today);
+    } else {
+      await openingRangeStore.setScheduledDate(null);
+    }
+  }
+
   async function ensureCurrentOpeningRange() {
+    try {
+      await clearPriorTradingDayRangeAfterOpen(Date.now());
+    } catch (error) {
+      console.warn("[Angel One] Could not clear the prior trading day's opening range: " + (error.message || "request failed"));
+    }
     if (!angelSession || !angelSession.status().authenticated) return;
     const today = indiaDateString(Date.now());
     if (openingRangeAutoAttemptDate === today) return;
@@ -387,44 +475,54 @@ export function createDataService(projectRoot, angelSession) {
     if (!angelSession || !angelSession.status().authenticated) return null;
     if (openingRangeHistoryPromise) {
       const active = openingRangeHistoryPromise;
-      if (openingRangeHistoryGeneration === angelGeneration) return active;
+      if (openingRangeHistoryGeneration === angelGeneration
+          && openingRangeHistoryActiveEpoch === openingRangeHistoryEpoch) return active;
       try { await active; } catch { /* Resume with the newly signed-in session below. */ }
       if (!angelSession || !angelSession.status().authenticated) return null;
       return refreshOpeningRangeHistory();
     }
     const historyGeneration = angelGeneration;
+    const historyEpoch = openingRangeHistoryEpoch;
     let tracked;
     tracked = (async function () {
       try {
         const config = await getConfiguration();
         const now = Date.now();
-        const target = await getOpeningRangeTarget(now);
-        if (historyGeneration !== angelGeneration || !angelSession.status().authenticated) return null;
+        let target = await getOpeningRangeTarget(now);
+        if (target.nextRunAt && target.nextRunAt <= Date.now()) {
+          target = await getOpeningRangeTarget(Date.now());
+        }
+        if (historyGeneration !== angelGeneration || historyEpoch !== openingRangeHistoryEpoch || !angelSession.status().authenticated) return null;
         if (target.runAt > Date.now()) {
-          await openingRangeStore.setScheduledDate(target.date);
-          if (historyGeneration !== angelGeneration || !angelSession.status().authenticated) return null;
-          if (openingRangeHistoryTimer && openingRangeHistoryTimerDate === target.date) {
-            return await publishOpeningRangeSnapshot();
+          if (target.clearPrevious) {
+            await openingRangeStore.clearHistory(target.date);
+          } else {
+            await openingRangeStore.setScheduledDate(target.date);
           }
-          if (openingRangeHistoryTimer) clearTimeout(openingRangeHistoryTimer);
-          openingRangeHistoryTimerDate = target.date;
-          openingRangeHistoryTimer = setTimeout(function () {
-            openingRangeHistoryTimer = null;
-            openingRangeHistoryTimerDate = null;
-            refreshOpeningRangeHistory().catch(function (error) {
-              console.warn("[Angel One] Opening-range history could not be loaded: " + (error.message || "request failed"));
-            });
-          }, Math.max(0, target.runAt - Date.now()) + 1000);
-          if (typeof openingRangeHistoryTimer.unref === "function") openingRangeHistoryTimer.unref();
+          if (historyGeneration !== angelGeneration || !angelSession.status().authenticated) return null;
+          scheduleOpeningRangeHistory(target.date, target.runAt, historyGeneration, false);
           return await publishOpeningRangeSnapshot();
         }
 
-        if (openingRangeHistoryTimer) clearTimeout(openingRangeHistoryTimer);
-        openingRangeHistoryTimer = null;
-        openingRangeHistoryTimerDate = null;
-        await openingRangeStore.setScheduledDate(null);
+        if (target.nextRunAt > Date.now()) {
+          await openingRangeStore.setScheduledDate(target.nextDate);
+          if (historyGeneration !== angelGeneration || !angelSession.status().authenticated) return null;
+          scheduleOpeningRangeHistory(target.nextDate, target.nextRunAt, historyGeneration, target.clearBeforeNextRun);
+        } else {
+          if (openingRangeHistoryTimer) clearTimeout(openingRangeHistoryTimer);
+          openingRangeHistoryTimer = null;
+          openingRangeHistoryTimerDate = null;
+          openingRangeHistoryTimerAt = null;
+          openingRangeHistoryTimerClears = false;
+          await openingRangeStore.setScheduledDate(null);
+        }
+        if (target.clearPrevious) {
+          const saved = await openingRangeStore.snapshot(lastTrackedSymbols);
+          if (saved.date && saved.date !== target.date) await openingRangeStore.clearHistory(null);
+        }
+        if (historyGeneration !== angelGeneration || historyEpoch !== openingRangeHistoryEpoch || !angelSession.status().authenticated) return null;
         const resolved = await resolveAngelOneInstruments(config.watchlist);
-        if (historyGeneration !== angelGeneration || !angelSession.status().authenticated) {
+        if (historyGeneration !== angelGeneration || historyEpoch !== openingRangeHistoryEpoch || !angelSession.status().authenticated) {
           throw new Error("Angel One session changed before the history request began.");
         }
         const expectedSymbols = resolved.symbols;
@@ -454,15 +552,16 @@ export function createDataService(projectRoot, angelSession) {
             angelSession,
             function (symbol, result) { return openingRangeStore.recordHistoryResult(symbol, result); },
             function (symbol, message) { return openingRangeStore.recordHistoryError(symbol, message); },
-            function () { return historyGeneration === angelGeneration && angelSession.status().authenticated; }
+            function () { return historyGeneration === angelGeneration && historyEpoch === openingRangeHistoryEpoch && angelSession.status().authenticated; }
           );
         }
+        if (historyGeneration !== angelGeneration || historyEpoch !== openingRangeHistoryEpoch || !angelSession.status().authenticated) return null;
         await openingRangeStore.finishHistory(target.date);
         await openingRangeStore.setHistoryError(historyResult.stoppedReason
           || (historyResult.failed ? "Some symbols could not be read. Use Refresh to retry the remaining symbols." : null));
         return await publishOpeningRangeSnapshot();
       } catch (error) {
-        if (historyGeneration !== angelGeneration || !angelSession.status().authenticated) return null;
+        if (historyGeneration !== angelGeneration || historyEpoch !== openingRangeHistoryEpoch || !angelSession.status().authenticated) return null;
         const message = error && error.message ? error.message : "Angel One historical candle request failed.";
         await openingRangeStore.setHistoryError(message);
         await publishOpeningRangeSnapshot();
@@ -472,10 +571,12 @@ export function createDataService(projectRoot, angelSession) {
       if (openingRangeHistoryPromise === tracked) {
         openingRangeHistoryPromise = null;
         openingRangeHistoryGeneration = null;
+        openingRangeHistoryActiveEpoch = null;
       }
     });
     openingRangeHistoryPromise = tracked;
     openingRangeHistoryGeneration = historyGeneration;
+    openingRangeHistoryActiveEpoch = historyEpoch;
     return tracked;
   }
 
@@ -758,7 +859,7 @@ export function createDataService(projectRoot, angelSession) {
       await ensureCurrentOpeningRange();
       const openingRange = {
         ...(await openingRangeStore.snapshot(lastTrackedSymbols)),
-        loading: Boolean(openingRangeHistoryPromise)
+        loading: Boolean(openingRangeHistoryPromise && openingRangeHistoryActiveEpoch === openingRangeHistoryEpoch)
       };
       return { ...currentSnapshot, openingRange: openingRange };
     },
@@ -780,7 +881,7 @@ export function createDataService(projectRoot, angelSession) {
       await ensureCurrentOpeningRange();
       return {
         ...(await openingRangeStore.snapshot(lastTrackedSymbols)),
-        loading: Boolean(openingRangeHistoryPromise)
+        loading: Boolean(openingRangeHistoryPromise && openingRangeHistoryActiveEpoch === openingRangeHistoryEpoch)
       };
     },
     refreshOpeningRangeHistory: refreshOpeningRangeHistory,
@@ -792,6 +893,8 @@ export function createDataService(projectRoot, angelSession) {
       if (openingRangeHistoryTimer) clearTimeout(openingRangeHistoryTimer);
       openingRangeHistoryTimer = null;
       openingRangeHistoryTimerDate = null;
+      openingRangeHistoryTimerAt = null;
+      openingRangeHistoryTimerClears = false;
       stopAngelStream();
       updateListeners.clear();
       return openingRangeStore.flush();
@@ -804,6 +907,8 @@ export function createDataService(projectRoot, angelSession) {
       if (openingRangeHistoryTimer) clearTimeout(openingRangeHistoryTimer);
       openingRangeHistoryTimer = null;
       openingRangeHistoryTimerDate = null;
+      openingRangeHistoryTimerAt = null;
+      openingRangeHistoryTimerClears = false;
       stopAngelStream();
       chartHistory = new Map();
       chartHistoryDate = null;

@@ -207,6 +207,19 @@ export function createOpeningRangeStore(projectRoot) {
     scheduledDate = date || null;
   }
 
+  async function clearHistory(nextScheduledDate) {
+    const generation = sessionGeneration;
+    await ready;
+    if (isRender && generation !== sessionGeneration) return;
+    sessionGeneration += 1;
+    if (saveTimer) clearTimeout(saveTimer);
+    saveTimer = null;
+    state = emptyState();
+    historyError = null;
+    scheduledDate = nextScheduledDate || null;
+    scheduleSave();
+  }
+
   async function setHistoryError(message) {
     const generation = sessionGeneration;
     await ready;
@@ -284,6 +297,7 @@ export function createOpeningRangeStore(projectRoot) {
     recordHistoryError: recordHistoryError,
     finishHistory: finishHistory,
     setScheduledDate: setScheduledDate,
+    clearHistory: clearHistory,
     setHistoryError: setHistoryError,
     snapshot: snapshot,
     flush: flush,
