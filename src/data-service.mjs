@@ -440,6 +440,7 @@ export function createDataService(projectRoot, angelSession) {
     if (saved.date && saved.date !== today) {
       openingRangeHistoryEpoch += 1;
       await openingRangeStore.clearHistory(now < readyAt ? today : null);
+      await publishOpeningRangeSnapshot();
     } else if (now < readyAt) {
       await openingRangeStore.setScheduledDate(today);
     } else {
