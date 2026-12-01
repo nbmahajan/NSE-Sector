@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Opening Range · NSE Sector + Order Book Dashboard</title>
+  <link rel="stylesheet" href="/styles.css?v=local-chart-labels-range-sync-2">
+  <script src="/opening-range.js?v=local-range-parent-sync-2" defer></script>
+</head>
+<body>
+  <main class="app-shell opening-range-page">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">M</div>
+        <div>
+          <div class="eyebrow">Latest saved trading day</div>
+          <h1>Opening range</h1>
+        </div>
+      </div>
+      <div class="toolbar">
+        <a class="button secondary" id="opening-range-back" href="/">Back to dashboard</a>
+        <button class="button secondary" id="opening-range-refresh" type="button">Refresh</button>
+      </div>
+    </header>
+
+    <section class="opening-range-overview" aria-label="Opening range summary">
+      <article class="opening-range-summary">
+        <span>Saved trading date</span>
+        <strong id="opening-range-date">Loading…</strong>
+      </article>
+      <article class="opening-range-summary">
+        <span>Capture state</span>
+        <strong id="opening-range-state">Checking…</strong>
+      </article>
+      <article class="opening-range-summary">
+        <span>Symbols with readings</span>
+        <strong id="opening-range-count">—</strong>
+      </article>
+    </section>
+
+    <p class="opening-range-note" id="opening-range-storage" role="status">Checking saved-data storage…</p>
+    <p class="opening-range-note" id="opening-range-status" role="status">Loading opening-range readings…</p>
+
+    <section class="section" aria-labelledby="opening-range-heading">
+      <div class="section-heading">
+        <div>
+          <h2 id="opening-range-heading">Cash LTP · first six minutes</h2>
+          <p>Angel One one-minute candles provide the high and low from 09:15 through 09:20 IST; the dashboard loads them after 09:22. Times show the candle minute.</p>
+        </div>
+      </div>
+      <div class="opening-range-toolbar">
+        <label class="search-control">
+          <span class="sr-only">Search symbols</span>
+          <input id="opening-range-search" type="search" placeholder="Find a symbol…" autocomplete="off">
+        </label>
+        <span class="opening-range-count" id="opening-range-visible-count">— symbols</span>
+      </div>
+      <div class="opening-range-table-wrap">
+        <table class="opening-range-table">
+          <thead>
+            <tr>
+              <th><button class="opening-range-sort" type="button" data-sort="symbol">Symbol</button></th>
+              <th><button class="opening-range-sort" type="button" data-sort="high">High</button></th>
+              <th><button class="opening-range-sort" type="button" data-sort="highAt">High minute</button></th>
+              <th><button class="opening-range-sort" type="button" data-sort="low">Low</button></th>
+              <th><button class="opening-range-sort" type="button" data-sort="lowAt">Low minute</button></th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody id="opening-range-rows">
+            <tr><td colspan="6" class="opening-range-missing">Loading symbols…</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <footer class="footer">
+      <span>Only the latest captured trading day is kept; a new day's capture replaces the previous one.</span>
+      <span>Sign in at any time. The table backfills from Angel One history after 09:22 and fills progressively while respecting API limits.</span>
+    </footer>
+  </main>
+</body>
+</html>
+

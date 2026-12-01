@@ -1,0 +1,633 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>NSE Sector + Order Book Dashboard</title>
+  <link rel="stylesheet" href="/styles.css?v=shared-local-render-behavior-1">
+  <script id="dashboard-app-script" src="/app.js?v=shared-local-render-behavior-1" defer></script>
+</head>
+<body>
+  <main class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">M</div>
+        <div>
+          <div class="eyebrow">Independent market monitor</div>
+          <h1>Sector &amp; depth board</h1>
+        </div>
+      </div>
+      <div class="toolbar">
+        <div class="mode-pill" id="mode-pill">Connecting…</div>
+        <div class="refresh-info">
+          <span class="refresh-indicator" aria-hidden="true"></span>
+          <span><strong>Scheduled refreshes</strong><small id="refresh-countdown">Starting…</small></span>
+        </div>
+        <button class="button secondary" id="refresh-button" type="button">Refresh now</button>
+        <button class="button secondary" id="sign-in-button" type="button" hidden>Sign in</button>
+        <button class="button secondary" id="sign-out-button" type="button" hidden>Sign out</button>
+        <a class="button secondary" id="opening-range-link" href="/opening-range.html">Opening range</a>
+        <button class="button export" id="export-button" type="button">Export CSV</button>
+      </div>
+    </header>
+
+    <section class="source-strip" aria-label="Live data source health">
+      <div class="source-status">
+        <span class="source-label">NSE sector indices</span>
+        <span class="source-value" id="nse-source">Connecting</span>
+      </div>
+      <div class="source-status">
+        <span class="source-label">Angel One market data</span>
+        <span class="source-value" id="angel-source">Connecting</span>
+      </div>
+      <div class="updated-status">
+        <span class="source-label">Last completed refresh</span>
+        <span class="source-value" id="updated-at">Waiting for data</span>
+      </div>
+    </section>
+
+    <section class="summary-grid" aria-label="Dashboard summary">
+      <article class="summary-card">
+        <span class="summary-label">Sector indices</span>
+        <strong class="summary-value" id="metric-index-total">—</strong>
+        <span class="summary-foot" id="metric-index-source">NSE source</span>
+      </article>
+      <article class="summary-card">
+        <span class="summary-label">Index breadth</span>
+        <strong class="summary-value" id="metric-index-breadth">—</strong>
+        <span class="summary-foot" id="metric-index-detail">Up · Down · Flat</span>
+      </article>
+      <article class="summary-card">
+        <span class="summary-label">F&amp;O stocks scanned</span>
+        <strong class="summary-value" id="metric-symbol-total">—</strong>
+        <span class="summary-foot">Nearest unexpired stock future</span>
+      </article>
+      <article class="summary-card">
+        <span class="summary-label">Order book groups</span>
+        <strong class="summary-value" id="metric-groups">—</strong>
+        <span class="summary-foot" id="metric-group-detail">Green · Red · White</span>
+      </article>
+    </section>
+
+    <section class="section" aria-labelledby="sector-heading">
+      <div class="section-heading">
+        <div>
+          <h2 id="sector-heading">NSE sectoral indices</h2>
+          <p>Official NSE index values · select a tile to filter the tables by its constituents</p>
+        </div>
+        <div class="section-actions">
+          <label class="search-control">
+            <span class="sr-only">Search sector indices</span>
+            <input id="index-search" type="search" placeholder="Find an index" autocomplete="off">
+          </label>
+          <label class="select-control">
+            <span class="sr-only">Sort sector indices</span>
+            <select id="index-sort">
+              <option value="change_desc" selected>Biggest gain → biggest decline</option>
+              <option value="change_asc">Biggest decline → biggest gain</option>
+              <option value="name">A–Z</option>
+            </select>
+          </label>
+        </div>
+        <span class="section-side-note" id="sector-count">Waiting for NSE</span>
+      </div>
+      <div class="sector-grid" id="sector-grid" aria-live="polite">
+        <div class="empty-state">Waiting for the configured NSE source…</div>
+      </div>
+      <p class="sector-source-note" id="sector-source-status" role="status">Loading official NSE Indices constituent lists…</p>
+    </section>
+
+    <section class="section" aria-labelledby="book-heading">
+      <div class="section-heading order-heading">
+        <div>
+          <h2 id="book-heading">NSE F&amp;O stock order books</h2>
+          <p id="universe-label">All active stock futures found in the Angel One instrument list</p>
+        </div>
+        <div class="legend" aria-label="Symbol color rules">
+          <span class="legend-item"><i class="legend-dot green" aria-hidden="true"></i>Cash + and future +</span>
+          <span class="legend-item"><i class="legend-dot red" aria-hidden="true"></i>Cash − and future −</span>
+          <span class="legend-item"><i class="legend-dot white" aria-hidden="true"></i>Mixed or flat</span>
+        </div>
+      </div>
+
+      <div class="watchlist-toolbar">
+        <label class="search-control symbol-search">
+          <span class="sr-only">Search stock symbols</span>
+          <input id="symbol-search" type="search" placeholder="Search symbols…" autocomplete="off" aria-haspopup="dialog" aria-controls="symbol-filter-popover" aria-expanded="false">
+        </label>
+        <label class="search-control numeric-filter">
+          <span class="sr-only">Minimum LTP</span>
+          <input id="price-min" type="number" min="0" step="any" placeholder="Min LTP">
+        </label>
+        <label class="search-control numeric-filter">
+          <span class="sr-only">Maximum LTP</span>
+          <input id="price-max" type="number" min="0" step="any" placeholder="Max LTP">
+        </label>
+        <label class="search-control numeric-filter percentage-filter">
+          <span class="sr-only">Maximum cash LTP percentage change</span>
+          <input id="cash-change-percent" type="number" step="0.01" inputmode="decimal" placeholder="Cash % max">
+        </label>
+        <label class="select-control">
+          <span class="sr-only">Choose whether to limit cash LTP percentage change</span>
+          <select id="cash-change-filter">
+            <option value="all">Cash % change: any</option>
+            <option value="at_or_below">Cash change ≤ entered %</option>
+            <option value="at_or_above">Cash change ≥ entered %</option>
+          </select>
+        </label>
+        <label class="select-control">
+          <span class="sr-only">Compare cash LTP with the 9:15 to 9:21 opening range</span>
+          <select id="opening-range-filter">
+            <option value="all">Opening range: any</option>
+            <option value="above_high">Cash LTP &gt; opening high</option>
+            <option value="below_low">Cash LTP &lt; opening low</option>
+          </select>
+        </label>
+        <label class="select-control">
+          <span class="sr-only">Compare nearest future price with cash price</span>
+          <select id="price-relation-filter">
+            <option value="all">Price compare: any</option>
+            <option value="future_higher">Future LTP &gt; cash LTP</option>
+            <option value="cash_higher">Cash LTP &gt; future LTP</option>
+          </select>
+        </label>
+        <label class="select-control">
+          <span class="sr-only">Filter symbols by group</span>
+          <select id="group-filter">
+            <option value="all">All groups</option>
+            <option value="green">Green</option>
+            <option value="red">Red</option>
+            <option value="white">White</option>
+            <option value="unavailable">Unavailable</option>
+          </select>
+        </label>
+        <label class="select-control sort-select">
+          <span class="sr-only">Filter day change</span>
+          <select id="change-filter">
+            <option value="all">Any day change</option>
+            <option value="positive">Day change positive</option>
+            <option value="negative">Day change negative</option>
+            <option value="flat">Day change zero</option>
+          </select>
+        </label>
+        <label class="select-control">
+          <span class="sr-only">Filter cash order-book net quantity</span>
+          <select id="cash-filter">
+            <option value="all">Cash net: any</option>
+            <option value="positive">Cash net: positive</option>
+            <option value="negative">Cash net: negative</option>
+            <option value="zero">Cash net: zero</option>
+          </select>
+        </label>
+        <label class="select-control">
+          <span class="sr-only">Filter future order-book net quantity</span>
+          <select id="future-filter">
+            <option value="all">Future net: any</option>
+            <option value="positive">Future net: positive</option>
+            <option value="negative">Future net: negative</option>
+            <option value="zero">Future net: zero</option>
+          </select>
+        </label>
+        <div class="sector-filter-indicator" id="sector-filter-indicator" aria-live="polite">
+          <span id="sector-filter-label">Default dashboard view · all sectors</span>
+          <button class="clear-sector-filter" id="clear-all-button" type="button" disabled>Clear all</button>
+          <button class="filter-refresh-button" id="sector-refresh-button" type="button">Refresh</button>
+        </div>
+        <span class="opening-range-filter-status" id="opening-range-filter-status" role="status"></span>
+        <span class="result-count" id="result-count">— symbols</span>
+      </div>
+
+      <div class="bucket-grid">
+        <section class="bucket positive" data-bucket="green" aria-labelledby="green-heading">
+          <header class="bucket-header">
+            <div class="bucket-title"><span class="bucket-dot" aria-hidden="true"></span><h3 id="green-heading">Green</h3><span class="bucket-rule">Both net quantities positive</span></div>
+            <span class="bucket-count" id="green-count">0</span>
+            <select class="bucket-sort" data-bucket-sort="green" aria-label="Sort Green table">
+              <option value="symbol">Sort: symbol</option><option value="change">Sort: day change</option><option value="cash_net">Sort: cash net</option><option value="future_net">Sort: future net</option>
+            </select>
+          </header>
+          <div class="bucket-updated" id="green-updated">Angel One data not refreshed</div>
+          <div class="mobile-sort-controls" role="group" aria-label="Sort Green table">
+            <span class="mobile-sort-caption">Sort by · tap again to reverse</span>
+            <button class="mobile-sort-button" type="button" data-mobile-sort="symbol" aria-pressed="true" aria-label="Symbol, sorted ascending">Symbol</button>
+            <button class="mobile-sort-button" type="button" data-mobile-sort="change" aria-pressed="false">Day change</button>
+            <button class="mobile-sort-button" type="button" data-mobile-sort="cash_net" aria-pressed="false">Cash net</button>
+            <button class="mobile-sort-button" type="button" data-mobile-sort="future_net" aria-pressed="false">Future net</button>
+          </div>
+          <div class="table-head" role="row">
+            <div class="symbol-header"><button class="sort-header" type="button" data-sort="symbol">Symbol</button><button class="symbol-filter-trigger" type="button" data-symbol-filter-toggle="green" aria-haspopup="dialog" aria-expanded="false" aria-label="Choose symbols in Green table"><span>Filter</span><span class="symbol-filter-chevron" aria-hidden="true">▾</span><span class="symbol-filter-count" data-symbol-filter-count="green"></span></button></div><button class="sort-header" type="button" data-sort="change" title="Sort by cash LTP day change">Cash + future LTP / change</button><button class="sort-header" type="button" data-sort="cash_net">Cash total buy − sell</button><button class="sort-header" type="button" data-sort="future_net">Nearest future total buy − sell</button>
+          </div>
+          <div class="rows" id="green-rows"></div>
+        </section>
+
+        <section class="bucket negative" data-bucket="red" aria-labelledby="red-heading">
+          <header class="bucket-header">
+            <div class="bucket-title"><span class="bucket-dot" aria-hidden="true"></span><h3 id="red-heading">Red</h3><span class="bucket-rule">Both net quantities negative</span></div>
+            <span class="bucket-count" id="red-count">0</span>
+            <select class="bucket-sort" data-bucket-sort="red" aria-label="Sort Red table">
+              <option value="symbol">Sort: symbol</option><option value="change">Sort: day change</option><option value="cash_net">Sort: cash net</option><option value="future_net">Sort: future net</option>
+            </select>
+          </header>
+          <div class="bucket-updated" id="red-updated">Angel One data not refreshed</div>
+          <div class="mobile-sort-controls" role="group" aria-label="Sort Red table">
+            <span class="mobile-sort-caption">Sort by · tap again to reverse</span>
+            <button class="mobile-sort-button" type="button" data-mobile-sort="symbol" aria-pressed="true" aria-label="Symbol, sorted ascending">Symbol</button>
+            <button class="mobile-sort-button" type="button" data-mobile-sort="change" aria-pressed="false">Day change</button>
+            <button class="mobile-sort-button" type="button" data-mobile-sort="cash_net" aria-pressed="false">Cash net</button>
+            <button class="mobile-sort-button" type="button" data-mobile-sort="future_net" aria-pressed="false">Future net</button>
+          </div>
+          <div class="table-head" role="row">
+            <div class="symbol-header"><button class="sort-header" type="button" data-sort="symbol">Symbol</button><button class="symbol-filter-trigger" type="button" data-symbol-filter-toggle="red" aria-haspopup="dialog" aria-expanded="false" aria-label="Choose symbols in Red table"><span>Filter</span><span class="symbol-filter-chevron" aria-hidden="true">▾</span><span class="symbol-filter-count" data-symbol-filter-count="red"></span></button></div><button class="sort-header" type="button" data-sort="change" title="Sort by cash LTP day change">Cash + future LTP / change</button><button class="sort-header" type="button" data-sort="cash_net">Cash total buy − sell</button><button class="sort-header" type="button" data-sort="future_net">Nearest future total buy − sell</button>
+          </div>
+          <div class="rows" id="red-rows"></div>
+        </section>
+
+        <section class="bucket mixed" data-bucket="white" aria-labelledby="white-heading">
+          <header class="bucket-header">
+            <div class="bucket-title"><span class="bucket-dot" aria-hidden="true"></span><h3 id="white-heading">White</h3><span class="bucket-rule">Opposite signs or zero</span></div>
+            <span class="bucket-count" id="white-count">0</span>
+            <select class="bucket-sort" data-bucket-sort="white" aria-label="Sort White table">
+              <option value="symbol">Sort: symbol</option><option value="change">Sort: day change</option><option value="cash_net">Sort: cash net</option><option value="future_net">Sort: future net</option>
+            </select>
+          </header>
+          <div class="bucket-updated" id="white-updated">Angel One data not refreshed</div>
+          <div class="mobile-sort-controls" role="group" aria-label="Sort White table">
+            <span class="mobile-sort-caption">Sort by · tap again to reverse</span>
+            <button class="mobile-sort-button" type="button" data-mobile-sort="symbol" aria-pressed="true" aria-label="Symbol, sorted ascending">Symbol</button>
+            <button class="mobile-sort-button" type="button" data-mobile-sort="change" aria-pressed="false">Day change</button>
+            <button class="mobile-sort-button" type="button" data-mobile-sort="cash_net" aria-pressed="false">Cash net</button>
+            <button class="mobile-sort-button" type="button" data-mobile-sort="future_net" aria-pressed="false">Future net</button>
+          </div>
+          <div class="table-head" role="row">
+            <div class="symbol-header"><button class="sort-header" type="button" data-sort="symbol">Symbol</button><button class="symbol-filter-trigger" type="button" data-symbol-filter-toggle="white" aria-haspopup="dialog" aria-expanded="false" aria-label="Choose symbols in White table"><span>Filter</span><span class="symbol-filter-chevron" aria-hidden="true">▾</span><span class="symbol-filter-count" data-symbol-filter-count="white"></span></button></div><button class="sort-header" type="button" data-sort="change" title="Sort by cash LTP day change">Cash + future LTP / change</button><button class="sort-header" type="button" data-sort="cash_net">Cash total buy − sell</button><button class="sort-header" type="button" data-sort="future_net">Nearest future total buy − sell</button>
+          </div>
+          <div class="rows" id="white-rows"></div>
+        </section>
+      </div>
+
+      <div class="unavailable" id="unavailable" hidden></div>
+      <p class="formula-note"><strong>Sector filter:</strong> a selected tile limits all three tables to tracked F&amp;O symbols in that NSE index. <strong>Net quantity</strong> = Angel One overall total buy quantity − total sell quantity. Cash and futures are calculated separately; Green, Red, and White grouping uses the signs of those two nets.</p>
+      <div class="notice" id="notice" role="status" aria-live="polite">
+        <span class="notice-dot" aria-hidden="true"></span>
+        <span>Connecting to configured market-data sources…</span>
+      </div>
+    </section>
+
+    <footer class="footer">
+      <span>Read-only dashboard · no order placement</span>
+      <span>Scheduled refreshes run during market hours; Refresh now can fetch manually outside them</span>
+    </footer>
+  </main>
+
+  <dialog class="opening-range-dialog" id="opening-range-dialog" aria-label="Opening range">
+    <div class="opening-range-dialog-bar">
+      <strong>Opening range</strong>
+      <button class="button secondary" id="opening-range-dialog-close" type="button">Back to dashboard</button>
+    </div>
+    <iframe id="opening-range-frame" title="Opening range" src="about:blank"></iframe>
+  </dialog>
+
+  <nav class="mobile-group-nav" id="mobile-group-nav" aria-label="Jump to an order-book group">
+    <button class="mobile-group-button positive" type="button" data-group-target="green" aria-label="Jump to Green group">
+      <span class="mobile-group-dot" aria-hidden="true"></span><span>Green</span><span class="mobile-group-nav-count" id="mobile-green-count">0</span>
+    </button>
+    <button class="mobile-group-button negative" type="button" data-group-target="red" aria-label="Jump to Red group">
+      <span class="mobile-group-dot" aria-hidden="true"></span><span>Red</span><span class="mobile-group-nav-count" id="mobile-red-count">0</span>
+    </button>
+    <button class="mobile-group-button mixed" type="button" data-group-target="white" aria-label="Jump to White group">
+      <span class="mobile-group-dot" aria-hidden="true"></span><span>White</span><span class="mobile-group-nav-count" id="mobile-white-count">0</span>
+    </button>
+  </nav>
+
+  <div class="login-backdrop" id="login-backdrop" hidden>
+    <section class="login-panel" role="dialog" aria-modal="true" aria-labelledby="login-title">
+      <div class="login-brand">Angel One · read-only</div>
+      <h2 id="login-title">Sign in to load the order books</h2>
+      <p class="login-intro">Enter your SmartAPI API Key here, not the API Secret. Only the key entered in this form is used for sign-in and quote requests; no key is loaded from .env or Render settings. The session stays on this dashboard server and is shared by its browsers. Your PIN and one-time code are cleared after sign-in.</p>
+      <form id="login-form" method="post" action="/api/login" autocomplete="off">
+        <label class="login-field"><span>SmartAPI API Key (not API Secret)</span><span class="api-key-entry"><input id="angel-api-key" name="apiKey" type="text" required autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" data-visible="false"><button id="api-key-visibility" class="api-key-visibility" type="button" aria-label="Show API key" aria-pressed="false">Show</button></span></label>
+        <div class="login-columns">
+          <label class="login-field"><span>Client code</span><input name="clientCode" type="text" required autocomplete="off"></label>
+          <label class="login-field"><span>PIN</span><input name="pin" type="password" required inputmode="numeric" autocomplete="off"></label>
+        </div>
+        <label class="login-field"><span>Current authenticator code</span><input name="totp" type="password" required inputmode="numeric" maxlength="8" autocomplete="off"></label>
+        <details class="network-settings" id="network-settings">
+          <summary>Network details (auto-detected; edit if needed)</summary>
+          <label class="login-field"><span>Local IP</span><input name="localIP" type="text"></label>
+          <label class="login-field"><span>Public IP</span><input name="publicIP" type="text"></label>
+          <label class="login-field"><span>Device MAC address</span><input name="macAddress" type="text"></label>
+        </details>
+        <p class="login-error" id="login-error" role="alert" hidden></p>
+        <button class="button login-submit" id="login-submit" type="submit">Sign in</button>
+      </form>
+      <button class="continue-button" id="continue-without-login" type="button">Continue with NSE data only</button>
+      <button class="continue-button reset-session-button" id="reset-all-sessions" type="button">Reset Angel One sign-in on all browsers</button>
+      <p class="login-footnote">Use only an account you are eligible and authorized to access. Never share these details in chat. <a href="https://smartapi.angelone.in/docs" target="_blank" rel="noreferrer">Angel One SmartAPI docs</a></p>
+    </section>
+  </div>
+
+  <div class="symbol-chart-backdrop" id="symbol-chart-backdrop" hidden>
+    <section class="symbol-chart-panel" role="dialog" aria-modal="true" aria-labelledby="symbol-chart-title">
+      <header class="index-detail-header">
+        <div><div class="eyebrow">Angel One live quantities</div><h2 id="symbol-chart-title">Symbol buy − sell</h2></div>
+        <button class="index-detail-close" id="symbol-chart-close" type="button" aria-label="Close symbol chart">×</button>
+      </header>
+      <div class="chart-legend" aria-label="Chart series">
+        <span><i class="chart-legend-cash" aria-hidden="true"></i>Cash net quantity</span>
+        <span><i class="chart-legend-future" aria-hidden="true"></i>Nearest future net quantity</span>
+        <span><i class="chart-legend-cash-percent" aria-hidden="true"></i>Cash LTP change %</span>
+        <span><i class="chart-legend-future-percent" aria-hidden="true"></i>Future LTP change %</span>
+      </div>
+      <p class="symbol-chart-explainer" id="symbol-chart-explainer">The chart keeps quantity and price movement in separate aligned panels: buy − sell quantity above, and cash and nearest-future LTP change below. Each panel has its own zero line and scale; both share the same time axis. Hover shows both LTP prices, percentage changes, and buy − sell quantities for that time. Chart readings are held in memory and reset when you sign out, the server restarts, or the India date changes.</p>
+      <p class="symbol-chart-status" id="symbol-chart-status" aria-live="polite">Loading full chart history…</p>
+      <div id="symbol-chart" class="symbol-chart" aria-live="polite"></div>
+    </section>
+  </div>
+
+  <div class="index-detail-backdrop" id="index-detail-backdrop" hidden>
+    <section class="index-detail-panel" role="dialog" aria-modal="true" aria-labelledby="index-detail-title">
+      <header class="index-detail-header">
+        <div><div class="eyebrow">NSE index market data</div><h2 id="index-detail-title">Index details</h2></div>
+        <button class="index-detail-close" id="index-detail-close" type="button" aria-label="Close index details">×</button>
+      </header>
+      <div class="index-detail-grid" id="index-detail-body"></div>
+      <p class="index-detail-note">The NSE update time is shown above. “Fetched by dashboard” is when this dashboard last checked NSE.</p>
+    </section>
+  </div>
+
+  <div class="symbol-filter-popover" id="symbol-filter-popover" role="dialog" aria-labelledby="symbol-filter-title" hidden>
+    <div class="symbol-filter-popover-header">
+      <strong id="symbol-filter-title">Choose symbols</strong>
+      <button type="button" id="symbol-filter-close" class="symbol-filter-close" aria-label="Close symbol filter">×</button>
+    </div>
+    <label class="symbol-filter-search-label" for="symbol-filter-search">Find symbols</label>
+    <input id="symbol-filter-search" class="symbol-filter-search" type="search" autocomplete="off" placeholder="Type at least two letters">
+    <div id="symbol-filter-options" class="symbol-filter-options"></div>
+    <button type="button" id="symbol-filter-clear" class="symbol-filter-clear" disabled>Clear this table’s selection</button>
+  </div>
+
+  <script>
+    (function () {
+      const hostname = window.location.hostname.toLowerCase();
+      if (!["localhost", "127.0.0.1"].includes(hostname) && !hostname.endsWith(".onrender.com")) return;
+      document.documentElement.classList.add("enhanced-dashboard");
+      const byId = function (id) { return document.getElementById(id); };
+      const chartExplainer = byId("symbol-chart-explainer");
+      if (chartExplainer) chartExplainer.textContent = "Cash and nearest-future buy − sell quantities are shown above; their LTP percentage changes are below. Hover shows the four plotted values, and the selected time appears on the horizontal axis. Chart readings reset when you sign out, the server restarts, or the India date changes.";
+      const backdrop = byId("login-backdrop");
+      const form = byId("login-form");
+      const error = byId("login-error");
+      const signInButton = byId("sign-in-button");
+      const signOutButton = byId("sign-out-button");
+      const notice = byId("notice");
+      const chartBackdrop = byId("symbol-chart-backdrop");
+      const chartCloseButton = byId("symbol-chart-close");
+      if (!backdrop || !form || !error) return;
+      const sessionHintKey = "nse-dashboard-local-angel-session";
+      let appScriptError = "";
+      const appScript = byId("dashboard-app-script");
+      if (appScript) appScript.addEventListener("error", function () { appScriptError = "The dashboard script could not be loaded."; });
+      window.addEventListener("error", function (event) {
+        if (event.filename && event.filename.indexOf("/app.js") !== -1) {
+          appScriptError = "Dashboard script error: " + String(event.message || "initialization failed").slice(0, 180);
+        }
+      });
+      let hasSessionHint = false;
+      try { hasSessionHint = window.sessionStorage.getItem(sessionHintKey) === "active"; } catch {}
+      if (!hasSessionHint) {
+        if (signInButton) signInButton.hidden = false;
+      }
+
+      const appReady = function () { return window.nseDashboardAppReady === true; };
+      const showError = function (message) {
+        error.textContent = message;
+        error.hidden = false;
+      };
+
+      form.addEventListener("submit", async function (event) {
+        if (appReady()) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        const submitButton = byId("login-submit");
+        submitButton.disabled = true;
+        submitButton.textContent = "Signing in…";
+        error.hidden = true;
+        try {
+          const response = await fetch("/api/login", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(Object.fromEntries(new FormData(form).entries())),
+            cache: "no-store"
+          });
+          const result = await response.json();
+          if (!response.ok) throw new Error(result.error || "Angel One sign-in failed.");
+          form.reset();
+          try { window.sessionStorage.setItem(sessionHintKey, "active"); } catch {}
+          backdrop.hidden = true;
+          if (signInButton) signInButton.hidden = true;
+          if (signOutButton) signOutButton.hidden = false;
+          const notice = byId("notice");
+          notice.dataset.state = "live";
+          notice.querySelector("span:last-child").textContent = result.message || "Signed in. Loading market data…";
+        } catch (failure) {
+          showError(failure.message || "Sign-in failed. Check your details and try again.");
+        } finally {
+          submitButton.disabled = false;
+          submitButton.textContent = "Sign in";
+        }
+      });
+
+      byId("continue-without-login").addEventListener("click", function (event) {
+        if (appReady()) return;
+        event.stopImmediatePropagation();
+        backdrop.hidden = true;
+      });
+      if (signInButton) signInButton.addEventListener("click", function (event) {
+        if (appReady()) return;
+        event.stopImmediatePropagation();
+        error.hidden = true;
+        backdrop.hidden = false;
+      });
+      if (chartBackdrop && chartCloseButton) chartCloseButton.addEventListener("click", function () {
+        try {
+          if (typeof window.closeSymbolChart === "function") window.closeSymbolChart();
+        } finally {
+          chartBackdrop.hidden = true;
+        }
+      });
+      const chart = byId("symbol-chart");
+      if (chart) {
+        const showFallbackChartTooltip = function (event) {
+          if (appReady()) return;
+          const svg = chart.querySelector(".net-chart");
+          const tooltip = byId("symbol-chart-tooltip");
+          if (!svg || !tooltip || !event || !Number.isFinite(event.clientX) || !Number.isFinite(event.clientY)) return;
+          const minTime = Number(svg.dataset.chartMinTime);
+          const maxTime = Number(svg.dataset.chartMaxTime);
+          const plotLeft = Number(svg.dataset.chartPlotLeft);
+          const plotRight = Number(svg.dataset.chartPlotRight);
+          if (![minTime, maxTime, plotLeft, plotRight].every(Number.isFinite)) return;
+          const transform = svg.getScreenCTM();
+          if (!transform) return;
+          const point = svg.createSVGPoint();
+          point.x = event.clientX;
+          point.y = event.clientY;
+          const cursorX = point.matrixTransform(transform.inverse()).x;
+          const boundedX = Math.max(plotLeft, Math.min(plotRight, cursorX));
+          const fraction = plotRight === plotLeft ? 0 : (boundedX - plotLeft) / (plotRight - plotLeft);
+          const timestamp = minTime + fraction * (maxTime - minTime);
+          const guide = svg.querySelector(".chart-hover-guide");
+          const guideX = boundedX.toFixed(1);
+          if (guide) {
+            guide.setAttribute("x1", guideX);
+            guide.setAttribute("x2", guideX);
+            guide.style.display = "";
+          }
+          const hoverTimeTick = svg.querySelector(".chart-hover-time-tick");
+          if (hoverTimeTick) {
+            hoverTimeTick.setAttribute("x1", guideX);
+            hoverTimeTick.setAttribute("x2", guideX);
+            hoverTimeTick.style.display = "";
+          }
+          const time = new Intl.DateTimeFormat("en-IN", {
+            timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false
+          }).format(new Date(timestamp));
+          const hoverTimeLabel = svg.querySelector(".chart-hover-time-label");
+          if (hoverTimeLabel) {
+            hoverTimeLabel.setAttribute("x", guideX);
+            hoverTimeLabel.setAttribute("text-anchor", boundedX < plotLeft + 42 ? "start" : boundedX > plotRight - 42 ? "end" : "middle");
+            hoverTimeLabel.textContent = time;
+            hoverTimeLabel.style.display = "";
+          }
+          svg.querySelectorAll(".chart-base-time-label").forEach(function (label) {
+            label.style.display = Math.abs(Number(label.dataset.chartX) - boundedX) < 44 ? "none" : "";
+          });
+          const nearestLineValue = function (selector, topKey, bottomKey, maxKey) {
+            const path = svg.querySelector(selector);
+            const top = Number(svg.dataset[topKey]);
+            const bottom = Number(svg.dataset[bottomKey]);
+            const maxValue = Number(svg.dataset[maxKey]);
+            if (!path || ![top, bottom, maxValue].every(Number.isFinite) || bottom === top) return null;
+            const pathPoints = Array.from((path.getAttribute("d") || "").matchAll(/[ML](-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)/g));
+            if (!pathPoints.length) return null;
+            const nearest = pathPoints.reduce(function (best, match) {
+              const candidate = { x: Number(match[1]), y: Number(match[2]) };
+              return Math.abs(candidate.x - boundedX) < Math.abs(best.x - boundedX) ? candidate : best;
+            }, { x: Number(pathPoints[0][1]), y: Number(pathPoints[0][2]) });
+            return maxValue - ((nearest.y - top) / (bottom - top)) * 2 * maxValue;
+          };
+          const signedQuantity = function (value) {
+            if (!Number.isFinite(value)) return "—";
+            const magnitude = new Intl.NumberFormat("en-IN", { maximumFractionDigits: 0 }).format(Math.abs(value));
+            return value > 0 ? "+" + magnitude : value < 0 ? "−" + magnitude : "0";
+          };
+          const percentValue = function (value) {
+            if (!Number.isFinite(value)) return "—";
+            const sign = value > 0 ? "+" : value < 0 ? "−" : "";
+            return sign + Math.abs(value).toFixed(2) + "%";
+          };
+          const cashQuantity = nearestLineValue(".chart-cash-line", "chartQuantityTop", "chartQuantityBottom", "chartMaxQuantity");
+          const futureQuantity = nearestLineValue(".chart-future-line", "chartQuantityTop", "chartQuantityBottom", "chartMaxQuantity");
+          const cashPercent = nearestLineValue(".chart-cash-percent-line", "chartPercentTop", "chartPercentBottom", "chartMaxPercent");
+          const futurePercent = nearestLineValue(".chart-future-percent-line", "chartPercentTop", "chartPercentBottom", "chartMaxPercent");
+          tooltip.textContent = "Cash net buy − sell: " + signedQuantity(cashQuantity)
+            + "\nNearest future net buy − sell: " + signedQuantity(futureQuantity)
+            + "\nCash LTP change: " + percentValue(cashPercent)
+            + "\nFuture LTP change: " + percentValue(futurePercent);
+          tooltip.hidden = false;
+          const chartRect = chart.getBoundingClientRect();
+          const left = event.clientX - chartRect.left + 14;
+          let top = event.clientY - chartRect.top - tooltip.offsetHeight - 14;
+          if (top < 8) top = event.clientY - chartRect.top + 14;
+          tooltip.style.left = Math.round(Math.max(8, Math.min(left, chartRect.width - tooltip.offsetWidth - 8))) + "px";
+          tooltip.style.top = Math.round(Math.max(8, Math.min(top, chartRect.height - tooltip.offsetHeight - 8))) + "px";
+        };
+        const hideFallbackChartTooltip = function () {
+          if (appReady()) return;
+          const tooltip = byId("symbol-chart-tooltip");
+          if (tooltip) tooltip.hidden = true;
+          const guide = chart.querySelector(".chart-hover-guide");
+          if (guide) guide.style.display = "none";
+          const svg = chart.querySelector(".net-chart");
+          if (svg) {
+            const hoverTimeTick = svg.querySelector(".chart-hover-time-tick");
+            const hoverTimeLabel = svg.querySelector(".chart-hover-time-label");
+            if (hoverTimeTick) hoverTimeTick.style.display = "none";
+            if (hoverTimeLabel) hoverTimeLabel.style.display = "none";
+            svg.querySelectorAll(".chart-base-time-label").forEach(function (label) { label.style.display = ""; });
+          }
+        };
+        chart.addEventListener("pointerenter", showFallbackChartTooltip);
+        chart.addEventListener("pointermove", showFallbackChartTooltip);
+        chart.addEventListener("pointerleave", hideFallbackChartTooltip);
+      }
+      byId("reset-all-sessions").addEventListener("click", async function (event) {
+        if (appReady()) return;
+        event.stopImmediatePropagation();
+        if (!window.confirm("This signs Angel One out on every browser using this dashboard and clears the order-book tables. Continue?")) return;
+        const button = byId("reset-all-sessions");
+        button.disabled = true;
+        button.textContent = "Resetting all sessions…";
+        error.hidden = true;
+        try {
+          const response = await fetch("/api/logout-all", { method: "POST", cache: "no-store" });
+          const result = await response.json();
+          if (!response.ok) throw new Error(result.error || "Could not reset the shared Angel One session.");
+          try { window.sessionStorage.removeItem(sessionHintKey); } catch {}
+          if (signInButton) signInButton.hidden = false;
+          if (signOutButton) signOutButton.hidden = true;
+          showError(result.message || "Angel One was signed out on this dashboard. Sign in again.");
+        } catch (failure) {
+          showError(failure.message || "Could not reset the shared Angel One session.");
+        } finally {
+          button.disabled = false;
+          button.textContent = "Reset Angel One sign-in on all browsers";
+        }
+      });
+
+      window.setTimeout(async function () {
+        if (appReady()) return;
+        let sessionChecked = false;
+        let authenticated = false;
+        try {
+          const response = await fetch("/api/session", { cache: "no-store" });
+          if (response.ok) {
+            const status = await response.json();
+            sessionChecked = true;
+            authenticated = Boolean(status.authenticated);
+          }
+        } catch {}
+        if (appReady()) return;
+
+        const startupMessage = appScriptError || "Dashboard controls did not start. Reload the page; if it continues, check the dashboard server and browser script error.";
+        if (authenticated) {
+          backdrop.hidden = true;
+          if (signInButton) signInButton.hidden = true;
+          if (signOutButton) signOutButton.hidden = false;
+          if (notice) {
+            notice.dataset.state = "error";
+            notice.querySelector("span:last-child").textContent = startupMessage + " Angel One is still signed in; no new sign-in is needed.";
+          }
+          return;
+        }
+
+        if (sessionChecked) {
+          if (error.hidden) showError(startupMessage + " The dashboard server reports no active Angel One session.");
+          backdrop.hidden = false;
+          if (signInButton) signInButton.hidden = false;
+          return;
+        }
+
+        backdrop.hidden = true;
+        if (signInButton) signInButton.hidden = false;
+        if (notice) {
+          notice.dataset.state = "error";
+          notice.querySelector("span:last-child").textContent = startupMessage + " Sign-in status could not be checked, so the login form was left closed.";
+        }
+      }, 5000);
+    })();
+  </script>
+</body>
+</html>
+
