@@ -119,6 +119,8 @@ export function createDataService(projectRoot, angelSession) {
   let openingRangeHistoryTimerDate = null;
   let openingRangeHistoryTimerAt = null;
   let openingRangeHistoryTimerClears = false;
+  let openingRangeHistoryRetryTimer = null;
+  let openingRangeHistoryRetryAttempt = 0;
   let openingRangeAutoAttemptDate = null;
   let lastTrackedSymbols = [];
   const updateListeners = new Set();
@@ -432,6 +434,37 @@ export function createDataService(projectRoot, angelSession) {
     return openingRange;
   }
 
+  function clearOpeningRangeHistoryRetry() {
+    if (openingRangeHistoryRetryTimer) clearTimeout(openingRangeHistoryRetryTimer);
+    openingRangeHistoryRetryTimer = null;
+  }
+
+  function scheduleOpeningRangeHistoryRetry(date, generation, epoch) {
+    clearOpeningRangeHistoryRetry();
+    const delay = Math.min(60000 * (2 ** openingRangeHistoryRetryAttempt), 5 * 60 * 1000);
+    openingRangeHistoryRetryAttempt += 1;
+    openingRangeHistoryRetryTimer = setTimeout(function () {
+      openingRangeHistoryRetryTimer = null;
+      if (generation !== angelGeneration || epoch !== openingRangeHistoryEpoch
+          || !angelSession || !angelSession.status().authenticated) return;
+      openingRangeStore.snapshot(lastTrackedSymbols).then(function (saved) {
+        if (generation !== angelGeneration || epoch !== openingRangeHistoryEpoch
+            || !angelSession || !angelSession.status().authenticated) return;
+        if (saved.date !== date || saved.status !== "partial") {
+          openingRangeHistoryRetryAttempt = 0;
+          return;
+        }
+        refreshOpeningRangeHistory().catch(function (error) {
+          console.warn("[Angel One] Automatic opening-range retry failed: " + (error.message || "request failed"));
+        });
+      }).catch(function (error) {
+        console.warn("[Angel One] Could not check pending opening-range symbols: " + (error.message || "request failed"));
+      });
+    }, delay);
+    if (typeof openingRangeHistoryRetryTimer.unref === "function") openingRangeHistoryRetryTimer.unref();
+    return delay;
+  }
+
   async function clearPriorTradingDayRangeAfterOpen(now) {
     const today = indiaDateString(now);
     if (istDateParts(now).minute < MARKET_OPEN_MINUTE || !(await isCashTradingDate(today, now))) return;
@@ -482,6 +515,7 @@ export function createDataService(projectRoot, angelSession) {
       if (!angelSession || !angelSession.status().authenticated) return null;
       return refreshOpeningRangeHistory();
     }
+    clearOpeningRangeHistoryRetry();
     const historyGeneration = angelGeneration;
     const historyEpoch = openingRangeHistoryEpoch;
     let tracked;
@@ -552,14 +586,27 @@ export function createDataService(projectRoot, angelSession) {
             pendingSymbols,
             angelSession,
             function (symbol, result) { return openingRangeStore.recordHistoryResult(symbol, result); },
-            function (symbol, message) { return openingRangeStore.recordHistoryError(symbol, message); },
+            async function (symbol, message, retry) {
+              await openingRangeStore.recordHistoryError(symbol, message);
+              if (retry && retry.retryInMs) {
+                await openingRangeStore.setHistoryError("Angel One is rate-limiting candle requests. Automatically retrying in about "
+                  + Math.ceil(retry.retryInMs / 1000) + " seconds; the remaining symbols will continue afterward.");
+              }
+            },
             function () { return historyGeneration === angelGeneration && historyEpoch === openingRangeHistoryEpoch && angelSession.status().authenticated; }
           );
         }
         if (historyGeneration !== angelGeneration || historyEpoch !== openingRangeHistoryEpoch || !angelSession.status().authenticated) return null;
         await openingRangeStore.finishHistory(target.date);
-        await openingRangeStore.setHistoryError(historyResult.stoppedReason
-          || (historyResult.failed ? "Some symbols could not be read. Use Refresh to retry the remaining symbols." : null));
+        if (historyResult.failed && !historyResult.stoppedReason) {
+          const retryDelay = scheduleOpeningRangeHistoryRetry(target.date, historyGeneration, historyEpoch);
+          await openingRangeStore.setHistoryError("Some requests are still failing. Automatically retrying the remaining symbols in about "
+            + Math.ceil(retryDelay / 1000) + " seconds.");
+        } else {
+          openingRangeHistoryRetryAttempt = 0;
+          clearOpeningRangeHistoryRetry();
+          await openingRangeStore.setHistoryError(historyResult.stoppedReason || null);
+        }
         return await publishOpeningRangeSnapshot();
       } catch (error) {
         if (historyGeneration !== angelGeneration || historyEpoch !== openingRangeHistoryEpoch || !angelSession.status().authenticated) return null;
@@ -896,6 +943,7 @@ export function createDataService(projectRoot, angelSession) {
       openingRangeHistoryTimerDate = null;
       openingRangeHistoryTimerAt = null;
       openingRangeHistoryTimerClears = false;
+      clearOpeningRangeHistoryRetry();
       stopAngelStream();
       updateListeners.clear();
       return openingRangeStore.flush();
@@ -910,6 +958,8 @@ export function createDataService(projectRoot, angelSession) {
       openingRangeHistoryTimerDate = null;
       openingRangeHistoryTimerAt = null;
       openingRangeHistoryTimerClears = false;
+      clearOpeningRangeHistoryRetry();
+      openingRangeHistoryRetryAttempt = 0;
       stopAngelStream();
       chartHistory = new Map();
       chartHistoryDate = null;

@@ -7,7 +7,10 @@ const REQUEST_TIMEOUT_MS = 30000;
 const MASTER_REQUEST_TIMEOUT_MS = 45000;
 const SYMBOLS_PER_REQUEST = 25;
 const MIN_REQUEST_GAP_MS = 1000;
-const MIN_CANDLE_REQUEST_GAP_MS = 1000;
+const MIN_CANDLE_REQUEST_GAP_MS = 1700;
+const CANDLE_RATE_LIMIT_RETRY_MS = 65000;
+const CANDLE_RATE_LIMIT_MAX_BACKOFF_MS = 5 * 60 * 1000;
+const CANDLE_TRANSIENT_RETRY_DELAYS_MS = [2000, 5000];
 let masterCache = null;
 let masterCacheAt = 0;
 let masterLoadPromise = null;
@@ -318,7 +321,7 @@ export async function loadAngelOneQuotes(watchlistConfig, angelSession) {
   };
 }
 
-function candleError(payload, httpStatus) {
+function candleError(payload, httpStatus, headers) {
   const reason = String(payload && (payload.message || payload.errorMessage) || "").trim();
   const errorCode = String(payload && (payload.errorcode || payload.errorCode) || "").trim();
   const error = new Error("Angel One historical candle request failed"
@@ -326,8 +329,15 @@ function candleError(payload, httpStatus) {
     + (errorCode ? " (" + errorCode + ")" : httpStatus ? " (HTTP " + httpStatus + ")" : "") + ".");
   error.providerHttpStatus = Number(httpStatus) || null;
   error.providerErrorCode = errorCode;
+  const retryAfter = headers && typeof headers.get === "function" ? headers.get("Retry-After") : null;
+  const retryAfterSeconds = Number(retryAfter);
+  const retryAfterDate = Date.parse(String(retryAfter || ""));
+  error.retryAfterMs = Number.isFinite(retryAfterSeconds) && retryAfterSeconds > 0
+    ? retryAfterSeconds * 1000
+    : Number.isFinite(retryAfterDate) ? Math.max(0, retryAfterDate - Date.now()) : 0;
   if (/invalid\s*api\s*key/i.test(reason) || errorCode.toUpperCase() === "AG8004") error.code = "ANGEL_INVALID_API_KEY";
-  else if (Number(httpStatus) === 429 || /rate.?limit|exceeding access rate/i.test(reason)) error.code = "ANGEL_HISTORY_RATE_LIMIT";
+  else if (Number(httpStatus) === 429 || /rate.?limit|exceeding access rate|too many requests/i.test(reason)
+      || errorCode.toUpperCase() === "AB1021") error.code = "ANGEL_HISTORY_RATE_LIMIT";
   else if (Number(httpStatus) === 401 || Number(httpStatus) === 403) error.code = "ANGEL_HISTORY_ACCESS_REJECTED";
   return error;
 }
@@ -362,7 +372,7 @@ async function fetchOpeningRangeCandles(instrument, date, angelSession, shouldCo
   }
   const failed = !response.ok || payload.status === false || payload.status === "false"
     || payload.success === false || payload.success === "false";
-  if (failed) throw candleError(payload, response.status);
+  if (failed) throw candleError(payload, response.status, response.headers);
   if (!Array.isArray(payload.data)) throw new Error("Angel One returned no candle list for " + instrument.symbol + ".");
   return payload.data;
 }
@@ -402,32 +412,80 @@ export async function loadAngelOneOpeningRangeHistory(instruments, date, symbols
   let attempted = 0;
   let failed = 0;
   let stoppedReason = null;
-  for (const symbol of pending) {
+  const reportError = async function (symbol, error, retryInMs) {
+    if (!onError) return;
+    const message = error && error.message ? error.message : "Angel One historical request failed.";
+    await onError(symbol, message, retryInMs ? { retrying: true, retryInMs: retryInMs } : null);
+  };
+  const waitForRetry = async function (delay) {
+    const deadline = Date.now() + delay;
+    while (Date.now() < deadline) {
+      if (shouldContinue && !shouldContinue()) return false;
+      await wait(Math.min(1000, deadline - Date.now()));
+    }
+    return !shouldContinue || shouldContinue();
+  };
+
+  historyLoop: for (const symbol of pending) {
     if (shouldContinue && !shouldContinue()) {
       stoppedReason = "Angel One session changed; the history load was paused.";
       break;
     }
     const instrument = instrumentBySymbol.get(symbol);
     if (!instrument) continue;
-    try {
-      const candles = await fetchOpeningRangeCandles(instrument, date, angelSession, shouldContinue);
+    let transientRetries = 0;
+    let rateLimitRetries = 0;
+    let symbolFinished = false;
+    while (!symbolFinished) {
       if (shouldContinue && !shouldContinue()) {
         stoppedReason = "Angel One session changed; the history load was paused.";
-        break;
+        break historyLoop;
       }
-      const result = summarizeOpeningCandles(symbol, date, candles);
-      if (onResult) await onResult(symbol, result);
-    } catch (error) {
-      if (shouldContinue && !shouldContinue()) {
-        stoppedReason = "Angel One session changed; the history load was paused.";
-        break;
-      }
-      failed += 1;
-      const message = error && error.message ? error.message : "Angel One historical request failed.";
-      if (onError) await onError(symbol, message);
-      if (error && ["ANGEL_INVALID_API_KEY", "ANGEL_SESSION_EXPIRED", "ANGEL_HISTORY_ACCESS_REJECTED", "ANGEL_HISTORY_RATE_LIMIT"].includes(error.code)) {
-        stoppedReason = message;
-        break;
+      try {
+        const candles = await fetchOpeningRangeCandles(instrument, date, angelSession, shouldContinue);
+        if (shouldContinue && !shouldContinue()) {
+          stoppedReason = "Angel One session changed; the history load was paused.";
+          break historyLoop;
+        }
+        const result = summarizeOpeningCandles(symbol, date, candles);
+        if (onResult) await onResult(symbol, result);
+        symbolFinished = true;
+      } catch (error) {
+        if (shouldContinue && !shouldContinue()) {
+          stoppedReason = "Angel One session changed; the history load was paused.";
+          break historyLoop;
+        }
+        const message = error && error.message ? error.message : "Angel One historical request failed.";
+        if (error && error.code === "ANGEL_HISTORY_RATE_LIMIT") {
+          rateLimitRetries += 1;
+          const backoff = Math.min(CANDLE_RATE_LIMIT_RETRY_MS * (2 ** (rateLimitRetries - 1)), CANDLE_RATE_LIMIT_MAX_BACKOFF_MS);
+          const delay = Math.max(Number(error.retryAfterMs) || 0, backoff) + Math.floor(Math.random() * 5001);
+          await reportError(symbol, error, delay);
+          if (!await waitForRetry(delay)) {
+            stoppedReason = "Angel One session changed; the history load was paused.";
+            break historyLoop;
+          }
+          continue;
+        }
+        if (error && ["ANGEL_INVALID_API_KEY", "ANGEL_SESSION_EXPIRED", "ANGEL_HISTORY_ACCESS_REJECTED"].includes(error.code)) {
+          failed += 1;
+          await reportError(symbol, error);
+          stoppedReason = message;
+          break historyLoop;
+        }
+        if (transientRetries < CANDLE_TRANSIENT_RETRY_DELAYS_MS.length) {
+          const delay = CANDLE_TRANSIENT_RETRY_DELAYS_MS[transientRetries];
+          transientRetries += 1;
+          await reportError(symbol, error, delay);
+          if (!await waitForRetry(delay)) {
+            stoppedReason = "Angel One session changed; the history load was paused.";
+            break historyLoop;
+          }
+          continue;
+        }
+        failed += 1;
+        await reportError(symbol, error);
+        symbolFinished = true;
       }
     }
     attempted += 1;

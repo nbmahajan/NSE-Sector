@@ -72,10 +72,11 @@ function openingRangeStatusText(snapshot) {
     return "No opening range has been saved yet. Sign in to Angel One; the dashboard can fetch the historical range after the opening window.";
   }
   if (snapshot.status === "collecting") {
-    return "Loading Angel One historical candles for " + snapshot.date + " · " + (snapshot.completedCount || 0) + " of " + (snapshot.expectedCount || 0) + " symbols processed.";
+    return "Loading Angel One historical candles for " + snapshot.date + " · " + (snapshot.completedCount || 0) + " of " + (snapshot.expectedCount || 0) + " symbols processed."
+      + (snapshot.historyError ? " " + snapshot.historyError : "");
   }
   if (snapshot.status === "partial") {
-    return "The history request is incomplete. " + (snapshot.historyError || "Use Refresh to retry remaining symbols.") + " Main-page filters can already use symbols whose ranges have been captured.";
+    return "The history request is incomplete. " + (snapshot.historyError || "The server will retry the remaining symbols automatically.") + " Main-page filters can already use symbols whose ranges have been captured.";
   }
   if (snapshot.currentDayComplete) return "Today's six-minute cash opening range was loaded from Angel One historical data and is ready for the main-page filters.";
   return "Showing the most recent saved trading day from Angel One history. Today's values replace it after the 09:22 IST backfill.";
