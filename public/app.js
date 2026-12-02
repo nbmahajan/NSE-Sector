@@ -1364,8 +1364,32 @@ function drawSymbolChart() {
   const percentHeight = percentBottom - percentTop;
   const minTime = Math.min.apply(null, all.map(function (point) { return Number(point[0]); }));
   const maxTime = Math.max.apply(null, all.map(function (point) { return Number(point[0]); }));
-  const maxAbs = Math.max(1, ...quantityPoints.map(function (point) { return Math.abs(Number(point[1])); }));
-  const maxPercentAbs = Math.max(0.01, ...percentPoints.map(function (point) { return Math.abs(Number(point[1])); }));
+  const domainFor = function (points, fallbackSpan) {
+    const values = points.map(function (point) { return Number(point[1]); }).filter(Number.isFinite);
+    if (!values.length) return { min: -fallbackSpan, max: fallbackSpan };
+    let min = Infinity;
+    let max = -Infinity;
+    values.forEach(function (value) {
+      min = Math.min(min, value);
+      max = Math.max(max, value);
+    });
+    let span = max - min;
+    const magnitude = Math.max(1, Math.abs(min), Math.abs(max));
+    if (span <= magnitude * 1e-8) {
+      span = Math.max(fallbackSpan, magnitude * 0.01);
+      const center = (min + max) / 2;
+      min = center - span / 2;
+      max = center + span / 2;
+    }
+    const padding = (max - min) * 0.12;
+    return { min: min - padding, max: max + padding };
+  };
+  const quantityDomain = domainFor(quantityPoints, 1);
+  const percentDomain = domainFor(percentPoints, 0.01);
+  const quantityHasZero = quantityDomain.min <= 0 && quantityDomain.max >= 0;
+  const percentHasZero = percentDomain.min <= 0 && percentDomain.max >= 0;
+  const quantityReferenceValue = quantityHasZero ? 0 : (quantityDomain.min + quantityDomain.max) / 2;
+  const percentReferenceValue = percentHasZero ? 0 : (percentDomain.min + percentDomain.max) / 2;
   const cashHighPoint = cash.length ? cash.reduce(function (highest, point) {
     return Number(point[1]) > Number(highest[1]) ? point : highest;
   }) : null;
@@ -1373,8 +1397,8 @@ function drawSymbolChart() {
     return Number(point[1]) > Number(highest[1]) ? point : highest;
   }) : null;
   const x = function (time) { return left + (maxTime === minTime ? .5 : (time - minTime) / (maxTime - minTime)) * plotWidth; };
-  const y = function (value) { return quantityTop + ((maxAbs - value) / (2 * maxAbs)) * quantityHeight; };
-  const yPercent = function (value) { return percentTop + ((maxPercentAbs - value) / (2 * maxPercentAbs)) * percentHeight; };
+  const y = function (value) { return quantityTop + ((quantityDomain.max - value) / (quantityDomain.max - quantityDomain.min)) * quantityHeight; };
+  const yPercent = function (value) { return percentTop + ((percentDomain.max - value) / (percentDomain.max - percentDomain.min)) * percentHeight; };
   const makePath = function (series, scale) {
     const scaleValue = typeof scale === "function" ? scale : y;
     return series.map(function (point, index) {
@@ -1401,12 +1425,19 @@ function drawSymbolChart() {
         + '</g>';
     }).join("");
   };
-  const zeroY = y(0);
-  const percentZeroY = yPercent(0);
+  const quantityReferenceY = y(quantityReferenceValue);
+  const percentReferenceY = yPercent(percentReferenceValue);
+  const percentAxisSpan = percentDomain.max - percentDomain.min;
+  const percentAxisDecimals = percentAxisSpan < 0.01 ? 4 : percentAxisSpan < 0.1 ? 3 : 2;
+  const formatPercentAxis = function (value) {
+    const number = Number(value);
+    const sign = number > 0 ? "+" : number < 0 ? "−" : "";
+    return sign + Math.abs(number).toFixed(percentAxisDecimals) + "%";
+  };
   const percentAxis = '<line class="chart-percent-axis" x1="' + (width - right) + '" y1="' + percentTop + '" x2="' + (width - right) + '" y2="' + percentBottom + '"></line>'
-    + '<text class="chart-percent-axis-label" x="' + (width - 8) + '" y="' + (percentTop + 4) + '" text-anchor="end">' + escapeHtml(formatPct(maxPercentAbs)) + '</text>'
-    + '<text class="chart-percent-axis-label" x="' + (width - 8) + '" y="' + (percentZeroY + 4) + '" text-anchor="end">0%</text>'
-    + '<text class="chart-percent-axis-label" x="' + (width - 8) + '" y="' + (percentBottom + 4) + '" text-anchor="end">' + escapeHtml(formatPct(-maxPercentAbs)) + '</text>';
+    + '<text class="chart-percent-axis-label" x="' + (width - 8) + '" y="' + (percentTop + 4) + '" text-anchor="end">' + escapeHtml(formatPercentAxis(percentDomain.max)) + '</text>'
+    + '<text class="chart-percent-axis-label" x="' + (width - 8) + '" y="' + (percentReferenceY + 4) + '" text-anchor="end">' + (percentHasZero ? "0%" : escapeHtml(formatPercentAxis(percentReferenceValue))) + '</text>'
+    + '<text class="chart-percent-axis-label" x="' + (width - 8) + '" y="' + (percentBottom + 4) + '" text-anchor="end">' + escapeHtml(formatPercentAxis(percentDomain.min)) + '</text>';
   const tickCount = maxTime === minTime ? 1 : 5;
   const xTicks = Array.from({ length: tickCount }, function (_, index) {
     const fraction = tickCount === 1 ? .5 : index / (tickCount - 1);
@@ -1502,18 +1533,22 @@ function drawSymbolChart() {
       + '<text class="chart-high-label" x="' + labelX.toFixed(1) + '" y="' + Number(labelY).toFixed(1) + '" text-anchor="' + (labelOnLeft ? 'end' : 'start') + '">' + label + ' HIGH ' + escapeHtml(formatSignedQty(Number(point[1]))) + '</text>';
   };
   byId("symbol-chart-status").textContent = "Full server-session history · Buy − sell totals · updated " + formatChartClock(Math.max.apply(null, all.map(function (point) { return Number(point[0]); }))) + " IST";
-  target.innerHTML = '<svg class="net-chart" viewBox="0 0 ' + width + " " + height + '" data-chart-min-time="' + minTime + '" data-chart-max-time="' + maxTime + '" data-chart-plot-left="' + left + '" data-chart-plot-right="' + (width - right) + '" data-chart-quantity-top="' + quantityTop + '" data-chart-quantity-bottom="' + quantityBottom + '" data-chart-max-quantity="' + maxAbs + '" data-chart-percent-top="' + percentTop + '" data-chart-percent-bottom="' + percentBottom + '" data-chart-max-percent="' + maxPercentAbs + '" role="img" aria-label="Cash and nearest futures quantities and LTP percentage changes for ' + escapeHtml(activeChartSymbol) + '">'
+  target.innerHTML = '<svg class="net-chart" viewBox="0 0 ' + width + " " + height + '" data-chart-min-time="' + minTime + '" data-chart-max-time="' + maxTime + '" data-chart-plot-left="' + left + '" data-chart-plot-right="' + (width - right) + '" data-chart-quantity-top="' + quantityTop + '" data-chart-quantity-bottom="' + quantityBottom + '" data-chart-min-quantity="' + quantityDomain.min + '" data-chart-max-quantity="' + quantityDomain.max + '" data-chart-percent-top="' + percentTop + '" data-chart-percent-bottom="' + percentBottom + '" data-chart-min-percent="' + percentDomain.min + '" data-chart-max-percent="' + percentDomain.max + '" role="img" aria-label="Cash and nearest futures quantities and LTP percentage changes for ' + escapeHtml(activeChartSymbol) + '">'
     + '<line class="chart-grid-line" x1="' + left + '" y1="' + quantityTop + '" x2="' + (width - right) + '" y2="' + quantityTop + '"></line>'
-    + '<line class="chart-quantity-zero-line" x1="' + left + '" y1="' + zeroY + '" x2="' + (width - right) + '" y2="' + zeroY + '"></line>'
+    + (quantityHasZero
+      ? '<line class="chart-quantity-zero-line" x1="' + left + '" y1="' + quantityReferenceY + '" x2="' + (width - right) + '" y2="' + quantityReferenceY + '"></line>'
+      : '<line class="chart-grid-line" x1="' + left + '" y1="' + quantityReferenceY + '" x2="' + (width - right) + '" y2="' + quantityReferenceY + '"></line>')
     + '<line class="chart-grid-line" x1="' + left + '" y1="' + quantityBottom + '" x2="' + (width - right) + '" y2="' + quantityBottom + '"></line>'
     + '<line class="chart-grid-line" x1="' + left + '" y1="' + percentTop + '" x2="' + (width - right) + '" y2="' + percentTop + '"></line>'
-    + '<line class="chart-percent-zero-line" x1="' + left + '" y1="' + percentZeroY + '" x2="' + (width - right) + '" y2="' + percentZeroY + '"></line>'
+    + (percentHasZero
+      ? '<line class="chart-percent-zero-line" x1="' + left + '" y1="' + percentReferenceY + '" x2="' + (width - right) + '" y2="' + percentReferenceY + '"></line>'
+      : '<line class="chart-grid-line" x1="' + left + '" y1="' + percentReferenceY + '" x2="' + (width - right) + '" y2="' + percentReferenceY + '"></line>')
     + '<line class="chart-grid-line" x1="' + left + '" y1="' + percentBottom + '" x2="' + (width - right) + '" y2="' + percentBottom + '"></line>'
     + '<text class="chart-band-title" transform="translate(17 ' + ((quantityTop + quantityBottom) / 2).toFixed(1) + ') rotate(-90)" text-anchor="middle">NET QTY</text>'
     + '<text class="chart-band-title" transform="translate(17 ' + ((percentTop + percentBottom) / 2).toFixed(1) + ') rotate(-90)" text-anchor="middle">LTP %</text>'
-    + '<text class="chart-axis-label" x="' + (left - 8) + '" y="' + (quantityTop + 4) + '" text-anchor="end">+' + escapeHtml(formatQty(maxAbs)) + '</text>'
-    + '<text class="chart-axis-label" x="' + (left - 8) + '" y="' + (zeroY + 4) + '" text-anchor="end">0</text>'
-    + '<text class="chart-axis-label" x="' + (left - 8) + '" y="' + (quantityBottom + 4) + '" text-anchor="end">−' + escapeHtml(formatQty(maxAbs)) + '</text>'
+    + '<text class="chart-axis-label" x="' + (left - 8) + '" y="' + (quantityTop + 4) + '" text-anchor="end">' + escapeHtml(formatSignedQty(quantityDomain.max)) + '</text>'
+    + '<text class="chart-axis-label" x="' + (left - 8) + '" y="' + (quantityReferenceY + 4) + '" text-anchor="end">' + (quantityHasZero ? "0" : escapeHtml(formatSignedQty(quantityReferenceValue))) + '</text>'
+    + '<text class="chart-axis-label" x="' + (left - 8) + '" y="' + (quantityBottom + 4) + '" text-anchor="end">' + escapeHtml(formatSignedQty(quantityDomain.min)) + '</text>'
     + percentAxis
     + xTicks
     + '<text class="chart-time-label" x="' + (left + plotWidth / 2) + '" y="' + (height - 7) + '" text-anchor="middle">Time (IST)</text>'
