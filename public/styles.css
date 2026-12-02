@@ -301,7 +301,7 @@ html.enhanced-dashboard .chart-legend .chart-legend-cash-percent { border-top-co
 html.enhanced-dashboard .chart-legend .chart-legend-future-percent { border-top-color: #4c1d95; }
 html.enhanced-dashboard .chart-cash-percent-line, html.enhanced-dashboard .chart-future-percent-line,
 html.enhanced-dashboard .chart-cash-line, html.enhanced-dashboard .chart-future-line {
-  stroke-width: 5;
+  stroke-width: 2.25;
   vector-effect: non-scaling-stroke;
 }
 html.enhanced-dashboard .chart-cash-percent-line { stroke: #78350f; stroke-dasharray: 8 4; }
