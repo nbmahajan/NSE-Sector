@@ -422,10 +422,12 @@ export function createDataService(projectRoot, angelSession) {
     if (typeof openingRangeHistoryTimer.unref === "function") openingRangeHistoryTimer.unref();
   }
 
-  async function publishOpeningRangeSnapshot() {
+  async function publishOpeningRangeSnapshot(loadingOverride) {
     const openingRange = {
       ...(await openingRangeStore.snapshot(lastTrackedSymbols)),
-      loading: Boolean(openingRangeHistoryPromise && openingRangeHistoryActiveEpoch === openingRangeHistoryEpoch)
+      loading: typeof loadingOverride === "boolean"
+        ? loadingOverride
+        : Boolean(openingRangeHistoryPromise && openingRangeHistoryActiveEpoch === openingRangeHistoryEpoch)
     };
     if (currentSnapshot) {
       currentSnapshot.openingRange = openingRange;
@@ -528,7 +530,22 @@ export function createDataService(projectRoot, angelSession) {
           target = await getOpeningRangeTarget(Date.now());
         }
         if (historyGeneration !== angelGeneration || historyEpoch !== openingRangeHistoryEpoch || !angelSession.status().authenticated) return null;
+        const saved = await openingRangeStore.snapshot(lastTrackedSymbols);
+        const targetIsComplete = saved.date === target.date && saved.status === "complete";
         if (target.runAt > Date.now()) {
+          if (targetIsComplete) {
+            if (openingRangeHistoryTimer && openingRangeHistoryTimerDate === target.date) {
+              clearTimeout(openingRangeHistoryTimer);
+              openingRangeHistoryTimer = null;
+              openingRangeHistoryTimerDate = null;
+              openingRangeHistoryTimerAt = null;
+              openingRangeHistoryTimerClears = false;
+            }
+            openingRangeHistoryRetryAttempt = 0;
+            clearOpeningRangeHistoryRetry();
+            await openingRangeStore.setScheduledDate(null);
+            return await publishOpeningRangeSnapshot(false);
+          }
           if (target.clearPrevious) {
             await openingRangeStore.clearHistory(target.date);
           } else {
@@ -551,8 +568,12 @@ export function createDataService(projectRoot, angelSession) {
           openingRangeHistoryTimerClears = false;
           await openingRangeStore.setScheduledDate(null);
         }
+        if (targetIsComplete) {
+          openingRangeHistoryRetryAttempt = 0;
+          clearOpeningRangeHistoryRetry();
+          return await publishOpeningRangeSnapshot(false);
+        }
         if (target.clearPrevious) {
-          const saved = await openingRangeStore.snapshot(lastTrackedSymbols);
           if (saved.date && saved.date !== target.date) await openingRangeStore.clearHistory(null);
         }
         if (historyGeneration !== angelGeneration || historyEpoch !== openingRangeHistoryEpoch || !angelSession.status().authenticated) return null;
